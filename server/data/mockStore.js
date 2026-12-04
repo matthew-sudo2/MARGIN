@@ -1,6 +1,12 @@
+import { buildDefaultUser } from './defaultUser.js';
+import { frontierPapers } from './frontierPapers.js';
+
 const day = (offset) => new Date(Date.now() - offset * 86400000).toISOString();
 
+const initialUsers = [buildDefaultUser()];
+
 const initialPapers = [
+  ...frontierPapers,
   {
     id: "paper-attention",
     title: "Attention Is All You Need",
@@ -122,6 +128,7 @@ const initialExperiments = [
 
 // In-memory data store instance
 let store = {
+  users: JSON.parse(JSON.stringify(initialUsers)),
   papers: JSON.parse(JSON.stringify(initialPapers)),
   notes: JSON.parse(JSON.stringify(initialNotes)),
   projects: JSON.parse(JSON.stringify(initialProjects)),
@@ -129,6 +136,16 @@ let store = {
 };
 
 export const mockStore = {
+  // Users
+  getUsers: () => [...store.users],
+  getUserById: (id) => store.users.find((u) => u.id === id),
+  getUserByEmail: (email) =>
+    store.users.find((u) => u.email.toLowerCase() === String(email).toLowerCase()),
+  createUser: (user) => {
+    store.users.push(user);
+    return user;
+  },
+
   // Papers
   getPapers: () => [...store.papers],
   getPaperById: (id) => store.papers.find((p) => p.id === id),
@@ -216,6 +233,7 @@ export const mockStore = {
   // Reset
   resetStore: () => {
     store = {
+      users: JSON.parse(JSON.stringify(initialUsers)),
       papers: JSON.parse(JSON.stringify(initialPapers)),
       notes: JSON.parse(JSON.stringify(initialNotes)),
       projects: JSON.parse(JSON.stringify(initialProjects)),

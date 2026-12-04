@@ -4,10 +4,13 @@
   "private": true,
   "description": "MARGIN — Research & Thesis Workspace (MERN Stack Framework)",
   "scripts": {
+    "start": "python start.py",
+    "stop": "python stop.py",
     "dev:client": "npm --prefix client run dev",
     "dev:server": "npm --prefix server run dev",
     "build:client": "npm --prefix client run build",
     "start:server": "npm --prefix server start",
+    "seed:server": "npm --prefix server run seed",
     "test:server": "npm --prefix server test",
     "install:all": "npm --prefix client install && npm --prefix server install"
   },

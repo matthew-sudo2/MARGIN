@@ -29,13 +29,33 @@ MONGO_HOST = "127.0.0.1"
 MONGO_PORT = 27017
 
 
-def is_port_open(port: int, host: str = "127.0.0.1", timeout: float = 0.5) -> bool:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.settimeout(timeout)
-        return sock.connect_ex((host, port)) == 0
+def detached_process_options() -> dict:
+    """Start services without visible console windows on Windows."""
+    if os.name != "nt":
+        return {"start_new_session": True}
+
+    startupinfo = subprocess.STARTUPINFO()
+    startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    startupinfo.wShowWindow = subprocess.SW_HIDE
+    return {
+        "creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW,
+        "startupinfo": startupinfo,
+    }
 
 
-def wait_for_port(port: int, host: str = "127.0.0.1", timeout: float = 15.0) -> bool:
+def is_port_open(port: int, host: str | None = None, timeout: float = 0.5) -> bool:
+    """Check IPv4 and IPv6 loopback so Vite's ::1 listener is detected."""
+    hosts = [host] if host else ["127.0.0.1", "::1"]
+    for candidate in hosts:
+        try:
+            with socket.create_connection((candidate, port), timeout=timeout):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def wait_for_port(port: int, host: str | None = None, timeout: float = 15.0) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if is_port_open(port, host):
@@ -128,11 +148,6 @@ def ensure_mongodb() -> dict:
     LOGS_DIR.mkdir(parents=True, exist_ok=True)
     mongo_log = open(LOGS_DIR / "mongodb.log", "a", encoding="utf-8")
 
-    creationflags = (
-        subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
-        if os.name == "nt"
-        else 0
-    )
     proc = subprocess.Popen(
         [
             mongod_bin,
@@ -146,8 +161,7 @@ def ensure_mongodb() -> dict:
         cwd=str(ROOT_DIR),
         stdout=mongo_log,
         stderr=subprocess.STDOUT,
-        creationflags=creationflags,
-        start_new_session=(os.name != "nt"),
+        **detached_process_options(),
     )
 
     if wait_for_port(MONGO_PORT, MONGO_HOST, timeout=15.0):
@@ -177,19 +191,13 @@ def start_node_service(
 
     LOGS_DIR.mkdir(parents=True, exist_ok=True)
     log_file = open(LOGS_DIR / log_name, "a", encoding="utf-8")
-    creationflags = (
-        subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
-        if os.name == "nt"
-        else 0
-    )
 
     proc = subprocess.Popen(
         [npm_cmd, "run", script],
         cwd=str(cwd),
         stdout=log_file,
         stderr=subprocess.STDOUT,
-        creationflags=creationflags,
-        start_new_session=(os.name != "nt"),
+        **detached_process_options(),
     )
     print(f"[{name}] Starting (PID {proc.pid}) -> logs/{log_name}")
     return {

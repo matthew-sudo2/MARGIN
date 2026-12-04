@@ -2,6 +2,114 @@ import type { Experiment, Note, Paper, Project, WorkspaceData } from "../data";
 import { demoData, loadData as loadLocalData, saveData as saveLocalData } from "../data";
 
 const API_BASE = "/api";
+const AUTH_TOKEN_KEY = "margin-auth-token";
+
+export type AuthUser = {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+};
+
+export function getAuthToken(): string | null {
+  try {
+    return localStorage.getItem(AUTH_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setAuthToken(token: string) {
+  localStorage.setItem(AUTH_TOKEN_KEY, token);
+}
+
+export function clearAuthToken() {
+  localStorage.removeItem(AUTH_TOKEN_KEY);
+}
+
+export async function apiLogin(
+  email: string,
+  password: string,
+): Promise<{ token: string; user: AuthUser }> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }),
+    });
+  } catch {
+    throw new Error("Unable to reach the server. Make sure the backend is running.");
+  }
+
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(payload.error || "Unable to sign in. Please try again.");
+  }
+
+  setAuthToken(payload.token);
+  return payload as { token: string; user: AuthUser };
+}
+
+export async function apiRegister(
+  name: string,
+  email: string,
+  password: string,
+): Promise<{ token: string; user: AuthUser }> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, email, password }),
+    });
+  } catch {
+    throw new Error("Unable to reach the server. Make sure the backend is running.");
+  }
+
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(payload.error || "Unable to create your account. Please try again.");
+  }
+
+  setAuthToken(payload.token);
+  return payload as { token: string; user: AuthUser };
+}
+
+export async function apiCurrentUser(): Promise<AuthUser | null> {
+  const token = getAuthToken();
+  if (!token) return null;
+
+  try {
+    const res = await fetch(`${API_BASE}/auth/me`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) {
+      clearAuthToken();
+      return null;
+    }
+    const payload = await res.json();
+    return (payload.user as AuthUser) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function apiLogout(): Promise<void> {
+  const token = getAuthToken();
+  try {
+    if (token) {
+      await fetch(`${API_BASE}/auth/logout`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+    }
+  } catch {
+    // Sign out locally even if the network request fails.
+  } finally {
+    clearAuthToken();
+  }
+}
 
 // Check backend connectivity
 export async function checkBackendHealth(): Promise<boolean> {
@@ -217,5 +325,79 @@ export async function apiResetWorkspace(): Promise<WorkspaceData> {
   const reset = demoData();
   saveLocalData(reset);
   return reset;
+}
+
+export type ArxivPaper = {
+  id: string;
+  arxivId: string;
+  title: string;
+  authors: string;
+  year: number;
+  domain: string;
+  abstract: string;
+  venue: string;
+  url: string;
+  pdfUrl: string;
+  published: string;
+  primaryCategory: string;
+  categories: string[];
+  comment: string;
+};
+
+export type ArxivSearchResponse = {
+  query: string;
+  count: number;
+  papers: ArxivPaper[];
+};
+
+export type ArxivImportResponse = {
+  imported: number;
+  skipped: number;
+  skippedIds: string[];
+  papers: Paper[];
+};
+
+export async function apiArxivSearch(params: {
+  q?: string;
+  maxResults?: number;
+  sortBy?: "submittedDate" | "relevance";
+}): Promise<ArxivSearchResponse> {
+  const searchParams = new URLSearchParams();
+  if (params.q?.trim()) searchParams.set("q", params.q.trim());
+  if (params.maxResults) searchParams.set("maxResults", String(params.maxResults));
+  if (params.sortBy) searchParams.set("sortBy", params.sortBy);
+
+  const query = searchParams.toString();
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/arxiv/search${query ? `?${query}` : ""}`);
+  } catch {
+    throw new Error("Unable to reach the server. Make sure the backend is running.");
+  }
+
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(payload.error || "Unable to search arXiv right now.");
+  }
+  return payload as ArxivSearchResponse;
+}
+
+export async function apiArxivImport(papers: ArxivPaper[]): Promise<ArxivImportResponse> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/arxiv/import`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ papers }),
+    });
+  } catch {
+    throw new Error("Unable to reach the server. Make sure the backend is running.");
+  }
+
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(payload.error || "Unable to import arXiv papers.");
+  }
+  return payload as ArxivImportResponse;
 }
 

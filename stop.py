@@ -21,10 +21,16 @@ DEFAULT_PORTS = {
 }
 
 
-def is_port_open(port: int, host: str = "127.0.0.1", timeout: float = 0.4) -> bool:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.settimeout(timeout)
-        return sock.connect_ex((host, port)) == 0
+def is_port_open(port: int, host: str | None = None, timeout: float = 0.4) -> bool:
+    """Check IPv4 and IPv6 loopback so Vite's ::1 listener is detected."""
+    hosts = [host] if host else ["127.0.0.1", "::1"]
+    for candidate in hosts:
+        try:
+            with socket.create_connection((candidate, port), timeout=timeout):
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def kill_pid(pid: int) -> tuple[bool, str]:
@@ -89,13 +95,16 @@ def stop_service_entry(name: str, entry: dict | None, fallback_port: int | None)
         stopped_any = ok
 
     port = entry.get("port") if isinstance(entry, dict) else fallback_port
-    if isinstance(port, int) and is_port_open(port):
-        for pid in find_pids_on_port(port):
+    if isinstance(port, int):
+        # Query listeners directly; ports may be bound only on ::1 (Vite).
+        pids = find_pids_on_port(port)
+        for pid in pids:
             ok, msg = kill_pid(pid)
             print(f"[{name}] Port {port} cleanup: {msg}")
             stopped_any = stopped_any or ok
-
-    if not stopped_any and (not isinstance(port, int) or not is_port_open(port)):
+        if not stopped_any and not pids:
+            print(f"[{name}] Not running")
+    elif not stopped_any:
         print(f"[{name}] Not running")
 
 

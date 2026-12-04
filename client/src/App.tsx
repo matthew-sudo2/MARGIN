@@ -9,12 +9,14 @@ import {
   ChevronRight,
   CircleDot,
   Clock3,
+  Compass,
   ExternalLink,
   FileText,
   FlaskConical,
   FolderKanban,
   LayoutDashboard,
   Library,
+  LogOut,
   Menu,
   MoreHorizontal,
   NotebookPen,
@@ -38,6 +40,9 @@ import {
   Toast,
   truncate,
 } from "./components";
+import Landing from "./Landing";
+import Login from "./Login";
+import ArxivExplore from "./ArxivExplore";
 import {
   createId,
   loadData,
@@ -55,25 +60,36 @@ import {
   apiCreateNote,
   apiCreatePaper,
   apiCreateProject,
+  apiCurrentUser,
   apiDeleteExperiment,
   apiDeleteNote,
   apiDeletePaper,
   apiDeleteProject,
+  apiLogout,
   apiResetWorkspace,
   apiUpdateExperiment,
   apiUpdateNote,
   apiUpdatePaper,
   apiUpdateProject,
   fetchWorkspaceData,
+  type AuthUser,
 } from "./api/api";
 
-type Page = "Overview" | "Library" | "Notes" | "Projects" | "Experiments" | "Settings";
+type Page =
+  | "Overview"
+  | "Library"
+  | "Explore"
+  | "Notes"
+  | "Projects"
+  | "Experiments"
+  | "Settings";
 type Entity = "paper" | "note" | "project" | "experiment";
 type Dialog = { mode: "add" | "edit" | "view"; entity: Entity; id?: string } | null;
 
 const navItems: { name: Page; icon: typeof LayoutDashboard }[] = [
   { name: "Overview", icon: LayoutDashboard },
   { name: "Library", icon: Library },
+  { name: "Explore", icon: Compass },
   { name: "Notes", icon: NotebookPen },
   { name: "Projects", icon: FolderKanban },
   { name: "Experiments", icon: FlaskConical },
@@ -87,6 +103,10 @@ const pageCopy: Record<Page, { eyebrow: string; description: string }> = {
   Library: {
     eyebrow: "Source collection",
     description: "Collect, annotate, and return to the literature that grounds your work.",
+  },
+  Explore: {
+    eyebrow: "arXiv discovery",
+    description: "Search frontier LLM research on arXiv and import papers directly into your library.",
   },
   Notes: {
     eyebrow: "Working knowledge",
@@ -115,6 +135,9 @@ const entityLabels: Record<Entity, string> = {
 
 export default function App() {
   const [data, setData] = useState<WorkspaceData>(() => loadData());
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authChecking, setAuthChecking] = useState(true);
+  const [showLogin, setShowLogin] = useState(false);
   const [backendOnline, setBackendOnline] = useState<boolean | null>(null);
   const [page, setPage] = useState<Page>("Overview");
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -123,6 +146,19 @@ export default function App() {
     null,
   );
   const [toast, setToast] = useState("");
+
+  // Restore a saved session before showing the workspace
+  useEffect(() => {
+    let active = true;
+    apiCurrentUser().then((user) => {
+      if (!active) return;
+      setAuthUser(user);
+      setAuthChecking(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Sync with Express backend on mount
   useEffect(() => {
@@ -133,6 +169,7 @@ export default function App() {
 
     const hash = window.location.hash.toLowerCase();
     if (hash === "#library") setPage("Library");
+    else if (hash === "#explore") setPage("Explore");
     else if (hash === "#notes") setPage("Notes");
     else if (hash === "#projects") setPage("Projects");
     else if (hash === "#experiments") setPage("Experiments");
@@ -149,6 +186,40 @@ export default function App() {
     const timeout = window.setTimeout(() => setToast(""), 2400);
     return () => window.clearTimeout(timeout);
   }, [toast]);
+
+  if (authChecking) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#FFFFFF]">
+        <div className="flex flex-col items-center gap-4">
+          <img
+            src="/favicon.png"
+            alt=""
+            className="h-11 w-11 rounded-[4px] object-cover"
+            draggable={false}
+          />
+          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#6B6B6B]">
+            Opening workspace…
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!authUser) {
+    return showLogin ? (
+      <Login onAuthenticated={setAuthUser} onBack={() => setShowLogin(false)} />
+    ) : (
+      <Landing onEnter={() => setShowLogin(true)} />
+    );
+  }
+
+  const handleLogout = async () => {
+    await apiLogout();
+    setAuthUser(null);
+    setShowLogin(false);
+    setPage("Overview");
+    setSidebarOpen(false);
+  };
 
   const notify = (message: string) => setToast(message);
   const navigate = (destination: Page) => {
@@ -209,16 +280,18 @@ export default function App() {
   const shared = { data, openAdd, openView, openEdit, askDelete, navigate };
 
   return (
-    <div className="min-h-screen bg-[#efede4] text-[#292d29]">
+    <div className="min-h-screen bg-[#FFFFFF] text-[#1A1A1A]">
       <Sidebar
         page={page}
         open={sidebarOpen}
         backendOnline={backendOnline}
+        user={authUser}
         onNavigate={navigate}
         onClose={() => setSidebarOpen(false)}
+        onLogout={handleLogout}
       />
       <main className="min-h-screen lg:ml-[252px]">
-        <header className="flex h-16 items-center justify-between border-b border-[#d9d7cd] bg-[#f3f1e9]/90 px-4 backdrop-blur lg:hidden">
+        <header className="flex h-16 items-center justify-between border-b border-[#E5E5E5] bg-[#FFFFFF]/90 px-4 backdrop-blur lg:hidden">
           <button
             className="icon-button"
             onClick={() => setSidebarOpen(true)}
@@ -233,6 +306,36 @@ export default function App() {
           <PageHeader page={page} onAdd={openAdd} />
           {page === "Overview" && <Overview {...shared} />}
           {page === "Library" && <LibraryPage {...shared} />}
+          {page === "Explore" && (
+            <ArxivExplore
+              existingPapers={data.papers}
+              onImportPapers={(importedPapers, skipped) => {
+                if (importedPapers.length) {
+                  setData((current) => {
+                    const existingIds = new Set(current.papers.map((p) => p.id));
+                    const fresh = importedPapers.filter((p) => !existingIds.has(p.id));
+                    return {
+                      ...current,
+                      papers: [...fresh, ...current.papers],
+                    };
+                  });
+                }
+                if (importedPapers.length && skipped) {
+                  notify(
+                    `Imported ${importedPapers.length} paper${importedPapers.length === 1 ? "" : "s"} (${skipped} already in library)`,
+                  );
+                } else if (importedPapers.length) {
+                  notify(
+                    `Imported ${importedPapers.length} paper${importedPapers.length === 1 ? "" : "s"} into library`,
+                  );
+                } else {
+                  notify("Selected papers are already in your library");
+                }
+              }}
+              onNotify={notify}
+              onOpenLibrary={() => navigate("Library")}
+            />
+          )}
           {page === "Notes" && <NotesPage {...shared} />}
           {page === "Projects" && <ProjectsPage {...shared} />}
           {page === "Experiments" && <ExperimentsPage {...shared} />}
@@ -314,11 +417,14 @@ export default function App() {
 function Wordmark({ compact = false }: { compact?: boolean }) {
   return (
     <div className="flex items-center gap-2.5">
-      <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#3d4938] text-[#f5f1e5] shadow-[inset_0_1px_rgba(255,255,255,.16)]">
-        <span className="font-serif text-lg italic">M</span>
-      </div>
+      <img
+        src="/favicon.png"
+        alt=""
+        className="h-8 w-8 rounded-[3px] object-cover"
+        draggable={false}
+      />
       {!compact && (
-        <span className="font-serif text-[19px] tracking-[0.18em] text-[#273027]">MARGIN</span>
+        <span className="font-editorial text-[19px] tracking-[0.18em] text-[#0A0A0A]">MARGIN</span>
       )}
     </div>
   );
@@ -328,26 +434,30 @@ function Sidebar({
   page,
   open,
   backendOnline,
+  user,
   onNavigate,
   onClose,
+  onLogout,
 }: {
   page: Page;
   open: boolean;
   backendOnline: boolean | null;
+  user: AuthUser;
   onNavigate: (page: Page) => void;
   onClose: () => void;
+  onLogout: () => void;
 }) {
   return (
     <>
       {open && (
         <button
-          className="fixed inset-0 z-30 bg-[#20241f]/35 lg:hidden"
+          className="fixed inset-0 z-30 bg-[#1A1A1A]/35 lg:hidden"
           aria-label="Close menu"
           onClick={onClose}
         />
       )}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-[252px] flex-col border-r border-[#d2d1c7] bg-[#e7e5dc] px-4 py-5 transition-transform lg:translate-x-0 ${open ? "translate-x-0" : "-translate-x-full"}`}
+        className={`fixed inset-y-0 left-0 z-40 flex w-[252px] flex-col border-r border-[#E5E5E5] bg-[#F4F4F4] px-4 py-5 transition-transform lg:translate-x-0 ${open ? "translate-x-0" : "-translate-x-full"}`}
       >
         <div className="flex items-center justify-between px-2">
           <Wordmark />
@@ -356,7 +466,7 @@ function Sidebar({
           </button>
         </div>
 
-        <div className="mt-5 flex items-center gap-2 rounded-lg border border-[#cfd2c6] bg-[#f0eee6] px-3 py-2 text-[11px] font-medium text-[#4c5549]">
+        <div className="mt-5 flex items-center gap-2 rounded-[3px] border border-[#E5E5E5] bg-[#FFFFFF] px-3 py-2 text-[11px] font-medium text-[#6B6B6B]">
           <span
             className={`h-2 w-2 shrink-0 rounded-full ${
               backendOnline === true
@@ -375,7 +485,7 @@ function Sidebar({
           </span>
         </div>
 
-        <div className="mt-8 px-2 text-[10px] font-bold uppercase tracking-[0.16em] text-[#8a8d84]">
+        <div className="mt-8 px-2 text-[10px] font-bold uppercase tracking-[0.16em] text-[#6B6B6B]">
           Workspace
         </div>
         <nav className="mt-3 space-y-1">
@@ -385,34 +495,50 @@ function Sidebar({
             return (
               <button
                 key={item.name}
-                className={`group flex w-full items-center gap-3 rounded-[10px] px-3 py-2.5 text-left text-[14px] font-medium transition ${
+                className={`group flex w-full items-center gap-3 rounded-[2px] px-3 py-2.5 text-left text-[14px] font-medium transition ${
                   active
-                    ? "bg-[#d7dacd] text-[#394535] shadow-[inset_0_1px_2px_rgba(60,70,54,.12)]"
-                    : "text-[#60655e] hover:bg-[#deddd4] hover:text-[#333a33]"
+                    ? "bg-[#0A0A0A] text-[#FFFFFF]"
+                    : "text-[#6B6B6B] hover:bg-[#E5E5E5] hover:text-[#0A0A0A]"
                 }`}
                 onClick={() => onNavigate(item.name)}
               >
                 <Icon size={17} strokeWidth={active ? 2.2 : 1.8} />
                 <span>{item.name}</span>
-                {active && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-[#5e6e53]" />}
+                {active && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-[#FFFFFF]" />}
               </button>
             );
           })}
         </nav>
-        <div className="mt-auto border-t border-[#d1d0c6] pt-4">
+        <div className="mt-auto border-t border-[#E5E5E5] pt-4">
+          <div className="mb-3 flex items-center gap-2.5 rounded-[2px] border border-[#E5E5E5] bg-[#FFFFFF] px-3 py-2.5">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#0A0A0A] text-[12px] font-semibold text-[#FFFFFF]">
+              {user.name.charAt(0).toUpperCase()}
+            </span>
+            <div className="min-w-0">
+              <p className="truncate text-[12px] font-semibold text-[#0A0A0A]">{user.name}</p>
+              <p className="truncate text-[10px] text-[#6B6B6B]">{user.email}</p>
+            </div>
+          </div>
           <button
-            className={`flex w-full items-center gap-3 rounded-[10px] px-3 py-2.5 text-left text-[14px] font-medium transition ${
+            className={`flex w-full items-center gap-3 rounded-[2px] px-3 py-2.5 text-left text-[14px] font-medium transition ${
               page === "Settings"
-                ? "bg-[#d7dacd] text-[#394535] shadow-[inset_0_1px_2px_rgba(60,70,54,.12)]"
-                : "text-[#60655e] hover:bg-[#deddd4]"
+                ? "bg-[#0A0A0A] text-[#FFFFFF]"
+                : "text-[#6B6B6B] hover:bg-[#E5E5E5]"
             }`}
             onClick={() => onNavigate("Settings")}
           >
             <Settings size={17} />
             Settings
           </button>
-          <div className="mt-4 px-3 text-[10px] leading-4 text-[#8a8d84]">
-            Your research stays in this browser.
+          <button
+            className="mt-1 flex w-full items-center gap-3 rounded-[2px] px-3 py-2.5 text-left text-[14px] font-medium text-[#6B6B6B] transition hover:bg-[#F4F4F4] hover:text-[#2A2A2A]"
+            onClick={onLogout}
+          >
+            <LogOut size={17} />
+            Sign out
+          </button>
+          <div className="mt-4 px-3 text-[10px] leading-4 text-[#6B6B6B]">
+            Your research stays in this workspace.
           </div>
         </div>
       </aside>
@@ -423,17 +549,17 @@ function Sidebar({
 function PageHeader({ page, onAdd }: { page: Page; onAdd: (entity: Entity) => void }) {
   const entity = (
     { Library: "paper", Notes: "note", Projects: "project", Experiments: "experiment" } as const
-  )[page as Exclude<Page, "Overview" | "Settings">];
+  )[page as Exclude<Page, "Overview" | "Explore" | "Settings">];
   return (
     <div className="mb-8 flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
       <div>
-        <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.2em] text-[#76806d]">
+        <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.2em] text-[#6B6B6B]">
           {pageCopy[page].eyebrow}
         </p>
-        <h1 className="font-serif text-[34px] leading-none tracking-[-0.025em] text-[#262c26] sm:text-[42px]">
+        <h1 className="font-editorial text-[34px] font-extrabold uppercase leading-[0.94] tracking-[-0.04em] text-[#0A0A0A] sm:text-[42px]">
           {page}
         </h1>
-        <p className="mt-3 max-w-xl text-[14px] leading-6 text-[#71766e]">
+        <p className="mt-3 max-w-xl text-[14px] leading-6 text-[#6B6B6B]">
           {pageCopy[page].description}
         </p>
       </div>
@@ -515,22 +641,22 @@ function Overview({ data, openAdd, openView, navigate }: SharedPageProps) {
             <button
               key={stat.label}
               onClick={() => navigate(stat.page)}
-              className="surface group flex min-h-32 flex-col justify-between p-5 text-left hover:-translate-y-0.5 hover:border-[#c4c8bb] hover:shadow-[0_9px_25px_rgba(48,54,45,.08)]"
+              className="surface group flex min-h-32 flex-col justify-between p-5 text-left hover:-translate-y-0.5 hover:border-[#BDBDBD] hover:shadow-[0_9px_25px_rgba(48,54,45,.08)]"
             >
               <div className="flex items-center justify-between">
-                <span className="rounded-lg border border-[#d6d7cd] bg-[#e9e8df] p-2 text-[#5e6c54]">
+                <span className="rounded-[3px] border border-[#E5E5E5] bg-[#F4F4F4] p-2 text-[#6B6B6B]">
                   <Icon size={17} />
                 </span>
                 <ArrowRight
                   size={16}
-                  className="text-[#999c94] transition-transform group-hover:translate-x-0.5 group-hover:text-[#5e6c54]"
+                  className="text-[#6B6B6B] transition-transform group-hover:translate-x-0.5 group-hover:text-[#6B6B6B]"
                 />
               </div>
               <div>
-                <div className="font-serif text-[32px] leading-none text-[#2c332c]">
+                <div className="font-editorial text-[32px] leading-none text-[#0A0A0A]">
                   {stat.value}
                 </div>
-                <div className="mt-1.5 text-[12px] font-medium text-[#747970]">{stat.label}</div>
+                <div className="mt-1.5 text-[12px] font-medium text-[#6B6B6B]">{stat.label}</div>
               </div>
             </button>
           );
@@ -545,22 +671,22 @@ function Overview({ data, openAdd, openView, navigate }: SharedPageProps) {
             onClick={() => navigate("Library")}
           />
           {recentPapers.length ? (
-            <div className="divide-y divide-[#dfded5]">
+            <div className="divide-y divide-[#E5E5E5]">
               {recentPapers.map((paper) => (
                 <button
                   key={paper.id}
                   onClick={() => openView("paper", paper.id)}
-                  className="group flex w-full items-start gap-4 px-5 py-4 text-left hover:bg-[#eeece4] sm:px-6"
+                  className="group flex w-full items-start gap-4 px-5 py-4 text-left hover:bg-[#FFFFFF] sm:px-6"
                 >
-                  <div className="mt-0.5 hidden h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#dbdad1] bg-[#ecebe3] text-[#69745f] sm:flex">
+                  <div className="mt-0.5 hidden h-10 w-10 shrink-0 items-center justify-center rounded-[3px] border border-[#E5E5E5] bg-[#F4F4F4] text-[#6B6B6B] sm:flex">
                     <BookOpen size={17} />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <h3 className="truncate text-[14px] font-semibold text-[#333933] group-hover:text-[#4f6048]">
+                    <h3 className="truncate text-[14px] font-semibold text-[#1A1A1A] group-hover:text-[#0A0A0A]">
                       {paper.title}
                     </h3>
-                    <p className="mt-1 truncate text-[12px] text-[#777c73]">{paper.authors}</p>
-                    <div className="mt-2 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#8a8e85]">
+                    <p className="mt-1 truncate text-[12px] text-[#6B6B6B]">{paper.authors}</p>
+                    <div className="mt-2 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6B6B6B]">
                       <span>{paper.domain}</span>
                       <span>·</span>
                       <span>{paper.year}</span>
@@ -568,7 +694,7 @@ function Overview({ data, openAdd, openView, navigate }: SharedPageProps) {
                   </div>
                   <ChevronRight
                     size={16}
-                    className="mt-2 text-[#a1a39c] group-hover:text-[#596650]"
+                    className="mt-2 text-[#BDBDBD] group-hover:text-[#0A0A0A]"
                   />
                 </button>
               ))}
@@ -600,15 +726,15 @@ function Overview({ data, openAdd, openView, navigate }: SharedPageProps) {
                 return (
                   <div key={`${item.type}-${item.title}`} className="relative flex gap-3.5 py-3">
                     {index < activity.length - 1 && (
-                      <span className="absolute left-[15px] top-10 h-[calc(100%-24px)] w-px bg-[#d7d7cd]" />
+                      <span className="absolute left-[15px] top-10 h-[calc(100%-24px)] w-px bg-[#E5E5E5]" />
                     )}
-                    <span className="z-[1] flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#d6d7cd] bg-[#ebeae2] text-[#66715d]">
+                    <span className="z-[1] flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#E5E5E5] bg-[#E5E5E5] text-[#6B6B6B]">
                       <Icon size={14} />
                     </span>
                     <div className="min-w-0 pt-0.5">
-                      <p className="text-[11px] font-semibold text-[#6c7467]">{item.type}</p>
-                      <p className="mt-0.5 truncate text-[13px] text-[#363b36]">{item.title}</p>
-                      <p className="mt-1 text-[10px] text-[#92958e]">{dateLabel(item.date)}</p>
+                      <p className="text-[11px] font-semibold text-[#6B6B6B]">{item.type}</p>
+                      <p className="mt-0.5 truncate text-[13px] text-[#1A1A1A]">{item.title}</p>
+                      <p className="mt-1 text-[10px] text-[#6B6B6B]">{dateLabel(item.date)}</p>
                     </div>
                   </div>
                 );
@@ -627,21 +753,21 @@ function Overview({ data, openAdd, openView, navigate }: SharedPageProps) {
       <section className="surface overflow-hidden">
         <SectionTitle title="Working notes" action="View notes" onClick={() => navigate("Notes")} />
         {recentNotes.length ? (
-          <div className="grid divide-y divide-[#dfded5] md:grid-cols-3 md:divide-x md:divide-y-0">
+          <div className="grid divide-y divide-[#E5E5E5] md:grid-cols-3 md:divide-x md:divide-y-0">
             {recentNotes.map((note) => (
               <button
                 key={note.id}
-                className="group p-5 text-left hover:bg-[#eeece4] sm:p-6"
+                className="group p-5 text-left hover:bg-[#FFFFFF] sm:p-6"
                 onClick={() => openView("note", note.id)}
               >
-                <div className="mb-4 flex items-center justify-between text-[#747b6e]">
+                <div className="mb-4 flex items-center justify-between text-[#6B6B6B]">
                   <FileText size={16} />
                   <span className="text-[10px]">{dateLabel(note.modifiedAt)}</span>
                 </div>
-                <h3 className="text-sm font-semibold text-[#333933] group-hover:text-[#52604b]">
+                <h3 className="text-sm font-semibold text-[#1A1A1A] group-hover:text-[#0A0A0A]">
                   {note.title}
                 </h3>
-                <p className="mt-2 text-[12px] leading-5 text-[#777c73]">
+                <p className="mt-2 text-[12px] leading-5 text-[#6B6B6B]">
                   {truncate(note.content, 105)}
                 </p>
               </button>
@@ -669,8 +795,8 @@ function SectionTitle({
   onClick: () => void;
 }) {
   return (
-    <div className="flex items-center justify-between border-b border-[#deddd4] px-5 py-4 sm:px-6">
-      <h2 className="font-serif text-[18px] text-[#303630]">{title}</h2>
+    <div className="flex items-center justify-between border-b border-[#E5E5E5] px-5 py-4 sm:px-6">
+      <h2 className="font-editorial text-[18px] text-[#0A0A0A]">{title}</h2>
       <button className="text-link" onClick={onClick}>
         {action} <ArrowRight size={13} />
       </button>
@@ -690,10 +816,10 @@ function ModuleToolbar({
   count: number;
 }) {
   return (
-    <div className="flex flex-col gap-3 border-b border-[#dcdbd2] p-4 sm:flex-row sm:items-center">
+    <div className="flex flex-col gap-3 border-b border-[#E5E5E5] p-4 sm:flex-row sm:items-center">
       <SearchInput value={search} onChange={onSearch} placeholder="Search this collection…" />
       <div className="flex gap-2 overflow-x-auto">{children}</div>
-      <span className="shrink-0 text-[11px] font-medium text-[#858981]">
+      <span className="shrink-0 text-[11px] font-medium text-[#6B6B6B]">
         {count} {count === 1 ? "record" : "records"}
       </span>
     </div>
@@ -739,11 +865,11 @@ function LibraryPage({ data, openAdd, openView, openEdit, askDelete }: SharedPag
         </Select>
       </ModuleToolbar>
       {papers.length ? (
-        <div className="divide-y divide-[#dfded5]">
+        <div className="divide-y divide-[#E5E5E5]">
           {papers.map((paper) => (
-            <article key={paper.id} className="group px-4 py-5 hover:bg-[#eeece4] sm:px-6">
+            <article key={paper.id} className="group px-4 py-5 hover:bg-[#FFFFFF] sm:px-6">
               <div className="flex gap-4">
-                <div className="hidden h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#d8d8cf] bg-[#e9e8df] text-[#66725c] sm:flex">
+                <div className="hidden h-11 w-11 shrink-0 items-center justify-center rounded-[4px] border border-[#E5E5E5] bg-[#F4F4F4] text-[#6B6B6B] sm:flex">
                   <BookOpen size={18} />
                 </div>
                 <button
@@ -751,18 +877,18 @@ function LibraryPage({ data, openAdd, openView, openEdit, askDelete }: SharedPag
                   onClick={() => openView("paper", paper.id)}
                 >
                   <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-[15px] font-semibold text-[#313731] group-hover:text-[#4d5f46]">
+                    <h2 className="text-[15px] font-semibold text-[#1A1A1A] group-hover:text-[#0A0A0A]">
                       {paper.title}
                     </h2>
                     <span className="tag">{paper.domain}</span>
                   </div>
-                  <p className="mt-1.5 text-[12px] text-[#747a71]">
+                  <p className="mt-1.5 text-[12px] text-[#6B6B6B]">
                     {paper.authors} · {paper.year}
                   </p>
-                  <p className="mt-3 max-w-4xl text-[13px] leading-5 text-[#666c64]">
+                  <p className="mt-3 max-w-4xl text-[13px] leading-5 text-[#6B6B6B]">
                     {truncate(paper.abstract, 190)}
                   </p>
-                  <div className="mt-3 flex flex-wrap items-center gap-3 text-[10px] font-medium uppercase tracking-[0.07em] text-[#8a8e86]">
+                  <div className="mt-3 flex flex-wrap items-center gap-3 text-[10px] font-medium uppercase tracking-[0.07em] text-[#6B6B6B]">
                     <span>{paper.venue || "Venue not set"}</span>
                     <span>Added {dateLabel(paper.dateAdded)}</span>
                   </div>
@@ -838,16 +964,16 @@ function NotesPage({ data, openAdd, openView, openEdit, askDelete }: SharedPageP
         </Select>
       </ModuleToolbar>
       {notes.length ? (
-        <div className="grid gap-px bg-[#dcdcd2] sm:grid-cols-2 xl:grid-cols-3">
+        <div className="grid gap-px bg-[#E5E5E5] sm:grid-cols-2 xl:grid-cols-3">
           {notes.map((note) => {
             const linkedPaper = data.papers.find((item) => item.id === note.paperId);
             return (
               <article
                 key={note.id}
-                className="group flex min-h-60 flex-col bg-[#f6f4ed] p-5 hover:bg-[#efede5] sm:p-6"
+                className="group flex min-h-60 flex-col bg-[#FFFFFF] p-5 hover:bg-[#F4F4F4] sm:p-6"
               >
                 <div className="flex items-start justify-between">
-                  <span className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#dbdad1] bg-[#ecebe3] text-[#6a7560]">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-[3px] border border-[#E5E5E5] bg-[#F4F4F4] text-[#6B6B6B]">
                     <FileText size={16} />
                   </span>
                   <RowActions
@@ -858,20 +984,20 @@ function NotesPage({ data, openAdd, openView, openEdit, askDelete }: SharedPageP
                   />
                 </div>
                 <button className="mt-5 flex-1 text-left" onClick={() => openView("note", note.id)}>
-                  <h2 className="text-[15px] font-semibold leading-5 text-[#303630] group-hover:text-[#4f6148]">
+                  <h2 className="text-[15px] font-semibold leading-5 text-[#0A0A0A] group-hover:text-[#0A0A0A]">
                     {note.title}
                   </h2>
-                  <p className="mt-2.5 text-[13px] leading-5 text-[#6d726a]">
+                  <p className="mt-2.5 text-[13px] leading-5 text-[#6B6B6B]">
                     {truncate(note.content, 150)}
                   </p>
                 </button>
-                <div className="mt-5 border-t border-[#deddd4] pt-3">
+                <div className="mt-5 border-t border-[#E5E5E5] pt-3">
                   {linkedPaper && (
-                    <div className="mb-2 truncate text-[11px] font-medium text-[#66715d]">
+                    <div className="mb-2 truncate text-[11px] font-medium text-[#6B6B6B]">
                       Linked to: {linkedPaper.title}
                     </div>
                   )}
-                  <div className="flex items-center gap-1.5 text-[10px] text-[#92958e]">
+                  <div className="flex items-center gap-1.5 text-[10px] text-[#6B6B6B]">
                     <Clock3 size={12} /> Updated {dateLabel(note.modifiedAt)}
                   </div>
                 </div>
@@ -947,7 +1073,7 @@ function ProjectsPage({ data, openAdd, openView, openEdit, askDelete }: SharedPa
             return (
               <article
                 key={project.id}
-                className="group flex min-h-64 flex-col rounded-xl border border-[#d9d8cf] bg-[#eeece4] p-5 shadow-[0_2px_5px_rgba(43,48,41,.04)] transition hover:border-[#c8cbbf] hover:shadow-[0_8px_20px_rgba(43,48,41,.07)]"
+                className="group flex min-h-64 flex-col rounded-[4px] border border-[#E5E5E5] bg-[#FFFFFF] p-5 shadow-[0_2px_5px_rgba(43,48,41,.04)] transition hover:border-[#BDBDBD] hover:shadow-[0_8px_20px_rgba(43,48,41,.07)]"
               >
                 <div className="flex items-start justify-between">
                   <span className="tag">{project.category}</span>
@@ -962,16 +1088,16 @@ function ProjectsPage({ data, openAdd, openView, openEdit, askDelete }: SharedPa
                   className="mt-5 flex-1 text-left"
                   onClick={() => openView("project", project.id)}
                 >
-                  <h2 className="font-serif text-[20px] leading-6 text-[#303630] group-hover:text-[#4d6046]">
+                  <h2 className="font-editorial text-[20px] leading-6 text-[#0A0A0A] group-hover:text-[#0A0A0A]">
                     {project.name}
                   </h2>
-                  <p className="mt-2.5 text-[13px] leading-5 text-[#6e736b]">
+                  <p className="mt-2.5 text-[13px] leading-5 text-[#6B6B6B]">
                     {truncate(project.description, 135)}
                   </p>
                 </button>
-                <div className="mt-5 flex items-center justify-between border-t border-[#d9d8cf] pt-4">
+                <div className="mt-5 flex items-center justify-between border-t border-[#E5E5E5] pt-4">
                   <StatusBadge status={project.status} />
-                  <span className="text-[10px] text-[#888c84]">
+                  <span className="text-[10px] text-[#6B6B6B]">
                     {experimentCount} {experimentCount === 1 ? "experiment" : "experiments"}
                   </span>
                 </div>
@@ -1047,20 +1173,20 @@ function ExperimentsPage({ data, openAdd, openView, openEdit, askDelete }: Share
         </Select>
       </ModuleToolbar>
       {experiments.length ? (
-        <div className="divide-y divide-[#deddd4]">
+        <div className="divide-y divide-[#E5E5E5]">
           {experiments.map((experiment, index) => {
             const linkedProject = data.projects.find((item) => item.id === experiment.projectId);
             return (
               <article
                 key={experiment.id}
-                className="group relative flex gap-4 px-4 py-5 hover:bg-[#efede5] sm:gap-6 sm:px-6"
+                className="group relative flex gap-4 px-4 py-5 hover:bg-[#F4F4F4] sm:gap-6 sm:px-6"
               >
                 <div className="hidden w-12 shrink-0 sm:block">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-full border border-[#cfd2c7] bg-[#e6e7dd] text-[#607057]">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-full border border-[#E5E5E5] bg-[#F4F4F4] text-[#6B6B6B]">
                     <FlaskConical size={17} />
                   </div>
                   {index < experiments.length - 1 && (
-                    <div className="mx-auto mt-2 h-[calc(100%-28px)] w-px bg-[#d8d8ce]" />
+                    <div className="mx-auto mt-2 h-[calc(100%-28px)] w-px bg-[#E5E5E5]" />
                   )}
                 </div>
                 <button
@@ -1068,25 +1194,25 @@ function ExperimentsPage({ data, openAdd, openView, openEdit, askDelete }: Share
                   onClick={() => openView("experiment", experiment.id)}
                 >
                   <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-[15px] font-semibold text-[#303630] group-hover:text-[#4d6046]">
+                    <h2 className="text-[15px] font-semibold text-[#0A0A0A] group-hover:text-[#0A0A0A]">
                       {experiment.title}
                     </h2>
                     {linkedProject && <span className="tag">{linkedProject.name}</span>}
                   </div>
-                  <p className="mt-2 text-[13px] leading-5 text-[#6c7169]">
+                  <p className="mt-2 text-[13px] leading-5 text-[#6B6B6B]">
                     {truncate(experiment.description, 170)}
                   </p>
                   <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                    <div className="rounded-lg border border-[#dfded5] bg-[#eeece5] px-3 py-2 text-[11px] leading-4 text-[#6f746c]">
-                      <strong className="text-[#515850]">Method:</strong>{" "}
+                    <div className="rounded-[3px] border border-[#E5E5E5] bg-[#F4F4F4] px-3 py-2 text-[11px] leading-4 text-[#6B6B6B]">
+                      <strong className="text-[#1A1A1A]">Method:</strong>{" "}
                       {truncate(experiment.methodology, 80)}
                     </div>
-                    <div className="rounded-lg border border-[#dfded5] bg-[#eeece5] px-3 py-2 text-[11px] leading-4 text-[#6f746c]">
-                      <strong className="text-[#515850]">Result:</strong>{" "}
+                    <div className="rounded-[3px] border border-[#E5E5E5] bg-[#F4F4F4] px-3 py-2 text-[11px] leading-4 text-[#6B6B6B]">
+                      <strong className="text-[#1A1A1A]">Result:</strong>{" "}
                       {truncate(experiment.results, 80)}
                     </div>
                   </div>
-                  <p className="mt-3 flex items-center gap-1.5 text-[10px] text-[#8a8e86]">
+                  <p className="mt-3 flex items-center gap-1.5 text-[10px] text-[#6B6B6B]">
                     <CalendarDays size={12} /> Recorded {dateLabel(experiment.recordedAt)}
                   </p>
                 </button>
@@ -1150,7 +1276,7 @@ function RowActions({
   return (
     <div className="flex shrink-0 flex-col items-center gap-1 sm:flex-row">
       <button
-        className="hidden rounded-lg px-2.5 py-2 text-[11px] font-semibold text-[#65705d] hover:bg-[#dfe1d8] sm:block"
+        className="hidden rounded-[3px] px-2.5 py-2 text-[11px] font-semibold text-[#6B6B6B] hover:bg-[#E5E5E5] sm:block"
         onClick={onView}
       >
         View
@@ -1197,9 +1323,9 @@ function SettingsPage({
   return (
     <div className="grid gap-6 xl:grid-cols-[1.3fr_.7fr]">
       <section className="surface overflow-hidden">
-        <div className="border-b border-[#deddd4] p-5 sm:p-6">
+        <div className="border-b border-[#E5E5E5] p-5 sm:p-6">
           <div className="flex items-center justify-between">
-            <h2 className="font-serif text-xl text-[#303630]">MERN Stack & Workspace Data</h2>
+            <h2 className="font-editorial text-xl text-[#0A0A0A]">MERN Stack & Workspace Data</h2>
             <span
               className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
                 backendOnline
@@ -1215,27 +1341,27 @@ function SettingsPage({
               {backendOnline ? "Backend Connected (Port 5000)" : "Client Mode (Local Storage Fallback)"}
             </span>
           </div>
-          <p className="mt-2 text-[13px] leading-6 text-[#747970]">
+          <p className="mt-2 text-[13px] leading-6 text-[#6B6B6B]">
             MARGIN is architected on the MERN stack (Node.js, Express, React, Vite, Tailwind CSS, with ready Mongoose data models). REST API calls communicate with the Express backend, with local cache resilience.
           </p>
         </div>
-        <div className="grid gap-px bg-[#deddd4] sm:grid-cols-4">
+        <div className="grid gap-px bg-[#E5E5E5] sm:grid-cols-4">
           {[
             ["Papers", data.papers.length],
             ["Notes", data.notes.length],
             ["Projects", data.projects.length],
             ["Experiments", data.experiments.length],
           ].map(([label, count]) => (
-            <div key={label} className="bg-[#f5f3eb] p-5">
-              <div className="font-serif text-2xl text-[#303630]">{count}</div>
-              <div className="mt-1 text-[11px] font-medium text-[#7f837b]">{label}</div>
+            <div key={label} className="bg-[#FFFFFF] p-5">
+              <div className="font-editorial text-2xl text-[#0A0A0A]">{count}</div>
+              <div className="mt-1 text-[11px] font-medium text-[#6B6B6B]">{label}</div>
             </div>
           ))}
         </div>
         <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
           <div>
-            <h3 className="text-sm font-semibold text-[#343a34]">Restore demo workspace</h3>
-            <p className="mt-1 text-[12px] text-[#7a7f76]">
+            <h3 className="text-sm font-semibold text-[#1A1A1A]">Restore demo workspace</h3>
+            <p className="mt-1 text-[12px] text-[#6B6B6B]">
               Replace all {total} current records with the original demonstration data.
             </p>
           </div>
@@ -1245,22 +1371,22 @@ function SettingsPage({
         </div>
       </section>
       <section className="surface p-5 sm:p-6">
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#d2d4c9] bg-[#e7e8de] text-[#617057]">
+        <div className="flex h-10 w-10 items-center justify-center rounded-[4px] border border-[#E5E5E5] bg-[#F4F4F4] text-[#6B6B6B]">
           <Settings size={18} />
         </div>
-        <h2 className="mt-5 font-serif text-xl text-[#303630]">Architecture & Storage</h2>
-        <p className="mt-3 text-[13px] leading-6 text-[#747970]">
+        <h2 className="mt-5 font-editorial text-xl text-[#0A0A0A]">Architecture & Storage</h2>
+        <p className="mt-3 text-[13px] leading-6 text-[#6B6B6B]">
           In compliance with course requirements, the backend operates in dual-mode (providing in-memory active CRUD and fully typed Mongoose Schemas). MongoDB connectivity can be toggled on when authorized by the instructor.
         </p>
-        <div className="mt-6 rounded-xl border border-[#d9d8ce] bg-[#edebe3] p-4 text-[11px] leading-5 text-[#6e746a]">
-          <strong className="block text-[#4f574e]">Storage key</strong>
+        <div className="mt-6 rounded-[4px] border border-[#E5E5E5] bg-[#F4F4F4] p-4 text-[11px] leading-5 text-[#6B6B6B]">
+          <strong className="block text-[#0A0A0A]">Storage key</strong>
           margin-workspace-v1
         </div>
       </section>
       {confirmReset && (
         <Modal title="Restore demo workspace?" onClose={() => setConfirmReset(false)}>
           <div className="p-6">
-            <p className="text-sm leading-6 text-[#686e66]">
+            <p className="text-sm leading-6 text-[#6B6B6B]">
               All current records will be replaced with the original demo papers, notes, projects,
               and experiments. This cannot be undone.
             </p>
@@ -1366,7 +1492,7 @@ function FormActions({
   label: string;
 }) {
   return (
-    <div className="sticky bottom-0 flex justify-end gap-2 border-t border-[#deddd4] bg-[#f5f3eb]/95 px-5 py-4 backdrop-blur sm:px-6">
+    <div className="sticky bottom-0 flex justify-end gap-2 border-t border-[#E5E5E5] bg-[#FFFFFF]/95 px-5 py-4 backdrop-blur sm:px-6">
       <button type="button" className="button-secondary" onClick={onClose}>
         Cancel
       </button>
@@ -1770,7 +1896,7 @@ function ExperimentForm({
 
 function FormError({ children }: { children: ReactNode }) {
   return (
-    <div className="rounded-lg border border-[#dfc8c1] bg-[#f6eae6] px-3.5 py-2.5 text-[12px] font-medium text-[#8b4239] sm:col-span-2">
+    <div className="rounded-[3px] border border-[#FECDCA] bg-[#FEF3F2] px-3.5 py-2.5 text-[12px] font-medium text-[#B42318] sm:col-span-2">
       {children}
     </div>
   );
@@ -1809,7 +1935,7 @@ function RecordView({
           <ExperimentDetails experiment={item as Experiment} projects={data.projects} />
         )}
       </div>
-      <div className="sticky bottom-0 flex items-center justify-between border-t border-[#deddd4] bg-[#f5f3eb]/95 px-5 py-4 backdrop-blur sm:px-6">
+      <div className="sticky bottom-0 flex items-center justify-between border-t border-[#E5E5E5] bg-[#FFFFFF]/95 px-5 py-4 backdrop-blur sm:px-6">
         <button className="button-quiet-danger" onClick={onDelete}>
           <Trash2 size={14} /> Delete
         </button>
@@ -1841,7 +1967,7 @@ function PaperDetails({ paper }: { paper: Paper }) {
         {paper.url && (
           <DetailBlock label="URL or DOI">
             <a
-              className="inline-flex items-center gap-1.5 break-all font-medium text-[#596a50] underline decoration-[#aeb8a7] underline-offset-3 hover:text-[#384732]"
+              className="inline-flex items-center gap-1.5 break-all font-medium text-[#0A0A0A] underline decoration-[#BDBDBD] underline-offset-3 hover:text-[#0A0A0A]"
               href={paper.url}
               target="_blank"
               rel="noreferrer"
@@ -1860,7 +1986,7 @@ function NoteDetails({ note, papers }: { note: Note; papers: Paper[] }) {
   const paper = papers.find((item) => item.id === note.paperId);
   return (
     <div>
-      <div className="whitespace-pre-wrap rounded-xl border border-[#dbdad1] bg-[#eeece4] p-5 text-[14px] leading-7 text-[#4b514b]">
+      <div className="whitespace-pre-wrap rounded-[4px] border border-[#E5E5E5] bg-[#FFFFFF] p-5 text-[14px] leading-7 text-[#1A1A1A]">
         {note.content}
       </div>
       {paper && <DetailBlock label="Linked paper">{paper.title}</DetailBlock>}
@@ -1916,10 +2042,10 @@ function ExperimentDetails({
 function DetailBlock({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="mt-5">
-      <div className="mb-1.5 text-[10px] font-bold uppercase tracking-[0.12em] text-[#858a80]">
+      <div className="mb-1.5 text-[10px] font-bold uppercase tracking-[0.12em] text-[#6B6B6B]">
         {label}
       </div>
-      <div className="text-[13px] leading-6 text-[#555b54]">{children}</div>
+      <div className="text-[13px] leading-6 text-[#6B6B6B]">{children}</div>
     </div>
   );
 }

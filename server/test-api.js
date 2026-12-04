@@ -1,5 +1,6 @@
 import express from 'express';
 import cors from 'cors';
+import mongoose from 'mongoose';
 import { connectDB, isDBConnected } from './config/db.js';
 import paperRoutes from './routes/paperRoutes.js';
 import noteRoutes from './routes/noteRoutes.js';
@@ -92,6 +93,7 @@ const server = app.listen(5099, async () => {
     process.exitCode = 1;
   } finally {
     server.close();
+    await mongoose.disconnect();
   }
 });
 
